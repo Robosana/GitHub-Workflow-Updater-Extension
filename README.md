@@ -13,6 +13,17 @@ A VS Code extension that automatically pins GitHub Actions to specific commits f
 - **Comprehensive Updates**: Updates entire workflow file at once
 - **Error Handling**: Continues processing other actions if one fails
 
+### Actions lockfile support (experimental)
+
+- **Update Actions Lockfile** — regenerate `.github/workflows/actions.lock` (the
+  format of GitHub's [`gh actions-lock`](https://gh.io/actions-lockfile) CLI,
+  schema `v0.0.3`) from all workflows under `.github/workflows/`, resolving every
+  `uses:` ref against GitHub and recording commit digests, symbolic refs, and
+  owner/repository IDs
+- **Verify Actions Lockfile** — offline coverage check (no token), or with a
+  token: also verify every recorded commit still matches its ref and flag moved
+  tags, mismatched digests, and repository transfers
+
 ## Installation
 
 ### VSCode
@@ -62,7 +73,68 @@ GitHub Workflow Updater: Github Token
 
 This token is required for accessing private repositories and helps avoid rate limits.
 
+## Actions Lockfile (Experimental)
+
+The extension can maintain the same lockfile GitHub's [`gh actions-lock`](https://gh.io/actions-lockfile)
+CLI produces, so GitHub's server-side pin verification can resolve your workflow actions
+to exact commits even when your `uses:` lines name tags or branches.
+
+**Commands:**
+
+- `GitHub Workflow Updater: Update Actions Lockfile` — regenerate `.github/workflows/actions.lock`
+  from all workflows in the current workspace. Each repository action becomes a dependency
+  entry keyed `OWNER/REPO@<ref>` with:
+  - `commit`: the algo-prefixed digest (`sha1-…`) of the ref the workflow uses
+  - `owner_id` / `repo_id`: numeric GitHub IDs (used to detect repository transfers)
+  - `ref`: the symbolic ref (tag or branch) a pinned commit was found under, via reverse lookup
+- `GitHub Workflow Updater: Verify Actions Lockfile` — without a token: offline lockfile
+  coverage (every repo action in your workflows has a pin entry). With a token: additionally
+  checks each recorded commit against the ref's current position on GitHub and flags moved
+  tags, mismatched digests, and transferred repositories.
+
+**Workflow integration:** after running *Update GitHub Workflow Actions* (which pins `uses:`
+lines to SHAs), run *Update Actions Lockfile* to record the tags those commits came from.
+
+**Composite actions are followed transitively:** every pinned action's `action.yml` is
+fetched at the pinned commit, nested remote `uses:` become lockfile entries with
+per-entry `uses:` edges. The walk is capped by
+`github-workflow-updater.lockfileMaxDepth` (default 10, the upstream runner's limit);
+a chain that exceeds it **aborts the update with an explicit error** — never a silent
+partial lockfile — naming the setting and the unexpanded actions. Raise the setting
+if your action graph is legitimately deeper. Reusable workflow calls are pinned at
+`OWNER/REPO@REF` — a deliberate divergence from upstream `actions-lockfile` issue #179 so
+generated files pass the offline coverage check. A SHA that is neither a tag commit nor
+a branch head is recorded with its own SHA as `ref`; the extension warns about those
+(GitHub's backend rejects such entries — re-pin through the updater or use a tag ref).
+
+**Byte compatibility:** generated lockfiles are byte-identical to `gh actions-lock`
+output (validated against lockfiles committed by real CLI users).
+
+### Disabling the lockfile integration (backwards compatibility)
+
+The two lockfile commands are opt-in and never run as part of the existing update
+flow, but organizations that do not want the feature at all can turn it off:
+
+```
+"github-workflow-updater.lockfilesEnabled": false
+```
+
+With the setting disabled, both commands decline with a message and the extension
+behaves exactly as before this feature existed. The setting defaults to `true`.
+
+Related knob: `github-workflow-updater.lockfileMaxDepth` (number, default 10) —
+see the composite-action note above.
+
+### Lockfile engine
+
+The engine is the published npm package
+[`@gh-action-lock-ts/gh-action-lock-ts`](https://www.npmjs.com/package/@gh-action-lock-ts/gh-action-lock-ts)
+(MIT) — a native TypeScript port of `github/actions-lockfile` format semantics
+and `gh-actions-lock` resolve semantics, published from
+[RichardoC/gh-action-lock-ts](https://github.com/RichardoC/gh-action-lock-ts)
+via OIDC trusted publishing with provenance. No shelling out to `gh`/`git`.
 ## Skip Pinning
+
 
 To prevent an action from being updated, add a `# skip-pinning` comment:
 
